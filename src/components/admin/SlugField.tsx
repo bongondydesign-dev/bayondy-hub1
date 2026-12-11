@@ -36,8 +36,8 @@ export function SlugField({
   excludeId?: string;
   error?: string | null;
 }) {
-  /** Le slug suit le titre tant que l'admin n'y a pas touché manuellement. */
-  const dirtyRef = useRef(false);
+  /** Le slug suit le titre tant que l'admin n'y a pas touché manuellement (jamais écrasé en édition). */
+  const dirtyRef = useRef(Boolean(excludeId || value));
   const [checking, setChecking] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
 

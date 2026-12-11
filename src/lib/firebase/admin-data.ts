@@ -5,7 +5,6 @@ import {
   connectFirestoreEmulator,
   deleteDoc,
   doc,
-  endAt,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -16,7 +15,6 @@ import {
   serverTimestamp,
   setDoc,
   startAfter,
-  startAt,
   updateDoc,
   where,
   type DocumentData,
@@ -584,46 +582,67 @@ export async function listAdminCategories(): Promise<AdminCategory[]> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Recherche — plage de préfixe sur le titre (index simple, §12)       */
+/* Recherche — insensible à la casse sur ensemble borné (§12)          */
 /* ------------------------------------------------------------------ */
 
-async function searchByTitle<T>(
+async function searchCollection<T>(
   collectionName: string,
   orderField: string,
   searchTerm: string,
   fromSnapshot: (doc: QueryDocumentSnapshot<DocumentData>) => T,
+  toSearchText: (item: T) => string,
 ): Promise<T[]> {
   const db = requireDb();
-  const value = searchTerm.trim();
-  if (!value) return [];
+  const needle = searchTerm.trim().toLowerCase();
+  if (!needle) return [];
   try {
     const snapshot = await getDocs(
       query(
         collection(db, collectionName),
-        orderBy(orderField),
-        startAt(value),
-        endAt(value + "\uf8ff"),
-        fbLimit(20),
+        orderBy(orderField, "desc"),
+        fbLimit(100),
       ),
     );
-    const needle = value.toLowerCase();
     return snapshot.docs
       .map(fromSnapshot)
-      .filter((item) => {
-        const title = (item as { title?: string }).title ?? "";
-        return title.toLowerCase().includes(needle);
-      });
+      .filter((item) => toSearchText(item).toLowerCase().includes(needle))
+      .slice(0, 25);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, collectionName);
   }
 }
 
 export function searchAdminResources(term: string): Promise<AdminResource[]> {
-  return searchByTitle("resources", "title", term, resourceFromSnapshot);
+  return searchCollection(
+    "resources",
+    "updatedAt",
+    term,
+    resourceFromSnapshot,
+    (item) =>
+      `${item.title} ${item.slug} ${item.categoryName ?? ""} ${item.tags.join(" ")} ${item.shortDescription}`,
+  );
 }
 
 export function searchAdminProjects(term: string): Promise<AdminProject[]> {
-  return searchByTitle("projects", "title", term, projectFromSnapshot);
+  return searchCollection(
+    "projects",
+    "updatedAt",
+    term,
+    projectFromSnapshot,
+    (item) =>
+      `${item.title} ${item.slug} ${item.categoryName ?? ""} ${item.tags.join(" ")} ${item.shortDescription}`,
+  );
+}
+
+export function searchAdminSuggestions(term: string): Promise<AdminSuggestion[]> {
+  return searchCollection(
+    "suggestions",
+    "createdAt",
+    term,
+    suggestionFromSnapshot,
+    (item) =>
+      `${item.name} ${item.url} ${item.description} ${item.category} ${item.submittedBy}`,
+  );
 }
 
 /** Recherche légère par nom pour les catégories (collection petite → local). */
@@ -638,6 +657,34 @@ export function filterAdminCategories(
       category.name.toLowerCase().includes(needle) ||
       category.slug.toLowerCase().includes(needle),
   );
+}
+
+export interface AdminGlobalSearchResult {
+  resources: AdminResource[];
+  projects: AdminProject[];
+  categories: AdminCategory[];
+  suggestions: AdminSuggestion[];
+}
+
+export async function searchAllAdmin(
+  term: string,
+): Promise<AdminGlobalSearchResult> {
+  const value = term.trim();
+  if (!value) {
+    return { resources: [], projects: [], categories: [], suggestions: [] };
+  }
+  const [resources, projects, allCategories, suggestions] = await Promise.all([
+    searchAdminResources(value),
+    searchAdminProjects(value),
+    listAdminCategories(),
+    searchAdminSuggestions(value),
+  ]);
+  return {
+    resources: resources.slice(0, 5),
+    projects: projects.slice(0, 5),
+    categories: filterAdminCategories(allCategories, value).slice(0, 5),
+    suggestions: suggestions.slice(0, 5),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1034,6 +1081,7 @@ export interface SiteSettings {
   siteName: string;
   defaultLocale: string;
   locales: string[];
+  catalogSeeded?: boolean;
 }
 
 export async function fetchSiteSettings(): Promise<SiteSettings | null> {
@@ -1046,6 +1094,7 @@ export async function fetchSiteSettings(): Promise<SiteSettings | null> {
       siteName: asString(data.siteName, "BAYONDY HUB"),
       defaultLocale: asString(data.defaultLocale, "ht"),
       locales: asStringArray(data.locales),
+      catalogSeeded: data.catalogSeeded === true,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, "settings/site");
@@ -1061,6 +1110,9 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<void> {
         ? settings.defaultLocale
         : "ht",
       locales: settings.locales.slice(0, 10),
+      ...(typeof settings.catalogSeeded === "boolean"
+        ? { catalogSeeded: settings.catalogSeeded }
+        : {}),
     };
     await setDoc(
       doc(db, "settings", "site"),

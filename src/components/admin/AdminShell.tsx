@@ -16,6 +16,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { useAdminAuth } from "./AdminAuth";
+import { AdminGlobalSearch } from "./AdminGlobalSearch";
 
 /**
  * COQUE BAYONDY ADMIN (§5) — sidebar desktop structurée, menu adapté
@@ -243,6 +244,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         ) : null}
+
+        {/* RECHERCHE GLOBALE ADMIN (§12) */}
+        <div className="border-b border-ice/[0.06] px-4 py-3 md:px-8">
+          <div className="mx-auto flex w-full max-w-[1120px] items-center justify-between gap-4">
+            <AdminGlobalSearch />
+            <span className="hidden font-mono text-[0.5625rem] tracking-[0.22em] text-ice/30 uppercase md:inline">
+              BAYONDY ADMIN
+            </span>
+          </div>
+        </div>
 
         {/* CONTENU */}
         <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 py-6 md:px-8 md:py-9">

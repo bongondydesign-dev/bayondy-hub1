@@ -14,6 +14,8 @@ import { ProjectsContent } from "@/components/projects/ProjectsContent";
 import { Eyebrow } from "@/components/ui/Eyebrow";
 import { Footer } from "@/components/Footer";
 
+export const dynamic = "force-dynamic";
+
 interface ProjectsPageProps {
   params: Promise<{ locale: string }>;
 }

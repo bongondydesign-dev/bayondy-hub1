@@ -17,6 +17,8 @@ import { PublicationGuard } from "@/components/resources/PublicationGuard";
 import { ResourceDetailView } from "@/components/resources/ResourceDetailView";
 import { Footer } from "@/components/Footer";
 
+export const dynamic = "force-dynamic";
+
 interface ResourceDetailProps {
   params: Promise<{ locale: string; slug: string }>;
 }

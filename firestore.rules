@@ -156,11 +156,12 @@ service cloud.firestore {
 
     function isValidSiteSettings(data) {
       return data.keys().hasAll(['siteName', 'defaultLocale', 'locales', 'updatedAt'])
-        && data.keys().hasOnly(['siteName', 'defaultLocale', 'locales', 'updatedAt'])
+        && data.keys().hasOnly(['siteName', 'defaultLocale', 'locales', 'catalogSeeded', 'updatedAt'])
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 120
         && data.defaultLocale is string && data.defaultLocale.size() <= 10
         && data.defaultLocale in ['ht', 'fr', 'en']
         && isBoundedStringArray(data.locales, 10)
+        && (!('catalogSeeded' in data) || data.catalogSeeded is bool)
         && data.updatedAt == request.time;
     }
 
@@ -284,7 +285,7 @@ service cloud.firestore {
         && isValidId(docId)
         && isValidSiteSettings(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'siteName', 'defaultLocale', 'locales', 'updatedAt'
+          'siteName', 'defaultLocale', 'locales', 'catalogSeeded', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(docId);
     }

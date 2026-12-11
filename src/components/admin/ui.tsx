@@ -212,10 +212,12 @@ export function EmptyState({
   icon: Icon,
   title,
   description,
+  action,
 }: {
   icon: LucideIcon;
   title: string;
   description?: string;
+  action?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-ice/[0.1] px-6 py-14 text-center">
@@ -226,6 +228,7 @@ export function EmptyState({
       {description ? (
         <p className="max-w-sm text-[0.8125rem] leading-[1.7] text-ice/45">{description}</p>
       ) : null}
+      {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );
 }

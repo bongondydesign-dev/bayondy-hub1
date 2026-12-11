@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Tags,
   Trash2,
   X,
@@ -23,6 +24,7 @@ import {
   updateCategory,
   type AdminCategory,
 } from "@/lib/firebase/admin-data";
+import { importStarterCategories } from "@/lib/firebase/starter-catalog";
 import { slugify } from "./SlugField";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useToast } from "./Toast";
@@ -125,6 +127,7 @@ export function CategoriesManager() {
   const [pendingDelete, setPendingDelete] = useState<AdminCategory | null>(null);
   const [usage, setUsage] = useState<{ resources: number; projects: number } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [seeding, setSeeding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -264,6 +267,19 @@ export function CategoriesManager() {
       toast.error(firestoreErrorMessage(cause));
     }
     setDeleting(false);
+  };
+
+  const handleSeedCategories = async () => {
+    if (seeding) return;
+    setSeeding(true);
+    try {
+      const count = await importStarterCategories();
+      await load();
+      toast.success(`${count} catégorie(s) BAYONDY initialisée(s) dans Firebase.`);
+    } catch (cause) {
+      toast.error(firestoreErrorMessage(cause));
+    }
+    setSeeding(false);
   };
 
   return (
@@ -440,6 +456,18 @@ export function CategoriesManager() {
           icon={Tags}
           title={searchTerm ? "Aucune catégorie trouvée" : "Aucune catégorie"}
           description="Créez les catégories qui structurent Resources et Projects."
+          action={
+            !searchTerm && !draft ? (
+              <AdminButton
+                variant="secondary"
+                icon={seeding ? LoaderCircle : Sparkles}
+                disabled={seeding}
+                onClick={() => void handleSeedCategories()}
+              >
+                {seeding ? "Initialisation…" : "Initialiser les 15 catégories BAYONDY"}
+              </AdminButton>
+            ) : undefined
+          }
         />
       ) : null}
 

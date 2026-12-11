@@ -23,6 +23,8 @@ import { ResourcesLiveProvider } from "@/components/resources/ResourcesLiveProvi
 import { Eyebrow } from "@/components/ui/Eyebrow";
 import { Footer } from "@/components/Footer";
 
+export const dynamic = "force-dynamic";
+
 interface ResourcesPageProps {
   params: Promise<{ locale: string }>;
 }

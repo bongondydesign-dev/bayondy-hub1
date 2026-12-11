@@ -1,5 +1,6 @@
 import { defaultLocale, type Locale } from "@/lib/i18n";
 import {
+  fetchPublicSiteSettings,
   fetchPublishedCategories,
   fetchPublishedProjectBySlug,
   fetchPublishedProjects,
@@ -8,7 +9,6 @@ import {
   timestampToIso,
 } from "@/lib/firebase/firestore";
 import {
-  firestoreCategoryToView,
   firestoreProjectToView,
   firestoreResourceToView,
 } from "./adapters";
@@ -18,25 +18,12 @@ import {
   legacyResourceCategories,
   legacyResourceViews,
 } from "./legacy";
+import {
+  mergeCategoryViews,
+  mergeProjectViews,
+  mergeResourceViews,
+} from "./merge";
 import type { CategoryView, ProjectView, ResourceView } from "./model";
-
-/**
- * Couleur contenu unifiée — LA porte d'entrée des données pour tout le
- * frontend. Règle unique :
- *
- *   Firebase configuré    → contenu Firestore (documents publiés) ;
- *   sinon / vide / échec  → catalogue intégré de repli (aucune page
- *                           cassée, le site ne devient jamais vide).
- *
- * Toutes les fonctions sont asynchrones et serveur : elles s'exécutent
- * au build (export statique), ou à la requête avec revalidation (Vercel).
- * Le navigateur, lui, rafraîchit via `src/lib/firebase/firestore.ts`
- * ( lectures live consommées par les composants vivants ).
- */
-
-/* ------------------------------------------------------------------ */
-/* Slugs légers — génération statique et sitemap                       */
-/* ------------------------------------------------------------------ */
 
 export interface ContentSlugEntry {
   slug: string;
@@ -51,17 +38,27 @@ export async function getContentCategories(
   kind?: "resource" | "project",
   locale: Locale = defaultLocale,
 ): Promise<CategoryView[]> {
-  const docs = await fetchPublishedCategories();
-  if (docs && docs.length > 0) {
-    const views = docs.map((doc) => firestoreCategoryToView(doc, locale));
-    if (!kind) return views;
-    return views.filter(
-      (view) => view.kind === kind || view.kind === "both",
-    );
-  }
-  return kind === "project"
-    ? legacyProjectCategories(locale)
-    : legacyResourceCategories(locale);
+  const [docs, siteSettings] = await Promise.all([
+    fetchPublishedCategories(),
+    fetchPublicSiteSettings(),
+  ]);
+  const legacy =
+    kind === "project"
+      ? legacyProjectCategories(locale)
+      : kind === "resource"
+        ? legacyResourceCategories(locale)
+        : [
+            ...legacyResourceCategories(locale),
+            ...legacyProjectCategories(locale),
+          ];
+  const merged = mergeCategoryViews(
+    docs,
+    legacy,
+    locale,
+    siteSettings?.catalogSeeded === true,
+  );
+  if (!kind) return merged;
+  return merged.filter((view) => view.kind === kind || view.kind === "both");
 }
 
 /* ------------------------------------------------------------------ */
@@ -71,19 +68,28 @@ export async function getContentCategories(
 export async function getResourceViews(
   locale: Locale,
 ): Promise<ResourceView[]> {
-  const docs = await fetchPublishedResources();
-  if (docs && docs.length > 0) {
-    return docs.map((doc) => firestoreResourceToView(doc, locale));
-  }
-  return legacyResourceViews(locale);
+  const [docs, siteSettings] = await Promise.all([
+    fetchPublishedResources(),
+    fetchPublicSiteSettings(),
+  ]);
+  return mergeResourceViews(
+    docs,
+    legacyResourceViews(locale),
+    locale,
+    siteSettings?.catalogSeeded === true,
+  );
 }
 
 export async function getResourceViewBySlug(
   slug: string,
   locale: Locale,
 ): Promise<ResourceView | null> {
-  const doc = await fetchPublishedResourceBySlug(slug);
+  const [doc, siteSettings] = await Promise.all([
+    fetchPublishedResourceBySlug(slug),
+    fetchPublicSiteSettings(),
+  ]);
   if (doc) return firestoreResourceToView(doc, locale);
+  if (siteSettings?.catalogSeeded) return null;
   const fallback = legacyResourceViews(locale).find(
     (view) => view.slug === slug,
   );
@@ -91,20 +97,26 @@ export async function getResourceViewBySlug(
 }
 
 export async function getResourceSlugs(): Promise<ContentSlugEntry[]> {
-  const docs = await fetchPublishedResources();
-  if (docs && docs.length > 0) {
-    return docs.map((doc) => ({
-      slug: doc.slug,
-      updated:
-        timestampToIso(doc.updatedAt) ??
-        doc.dateAdded ??
-        timestampToIso(doc.createdAt),
-    }));
-  }
-  return legacyResourceViews(defaultLocale).map((view) => ({
-    slug: view.slug,
-    updated: view.lastUpdated,
+  const [docs, siteSettings] = await Promise.all([
+    fetchPublishedResources(),
+    fetchPublicSiteSettings(),
+  ]);
+  const fromDb = (docs ?? []).map((doc) => ({
+    slug: doc.slug,
+    updated:
+      timestampToIso(doc.updatedAt) ??
+      doc.dateAdded ??
+      timestampToIso(doc.createdAt),
   }));
+  if (siteSettings?.catalogSeeded) return fromDb;
+  const dbSlugs = new Set(fromDb.map((entry) => entry.slug));
+  const legacy = legacyResourceViews(defaultLocale)
+    .filter((view) => !dbSlugs.has(view.slug))
+    .map((view) => ({
+      slug: view.slug,
+      updated: view.lastUpdated,
+    }));
+  return [...fromDb, ...legacy];
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,35 +124,50 @@ export async function getResourceSlugs(): Promise<ContentSlugEntry[]> {
 /* ------------------------------------------------------------------ */
 
 export async function getProjectViews(locale: Locale): Promise<ProjectView[]> {
-  const docs = await fetchPublishedProjects();
-  if (docs && docs.length > 0) {
-    return docs.map((doc) => firestoreProjectToView(doc, locale));
-  }
-  return legacyProjectViews(locale);
+  const [docs, siteSettings] = await Promise.all([
+    fetchPublishedProjects(),
+    fetchPublicSiteSettings(),
+  ]);
+  return mergeProjectViews(
+    docs,
+    legacyProjectViews(locale),
+    locale,
+    siteSettings?.catalogSeeded === true,
+  );
 }
 
 export async function getProjectViewBySlug(
   slug: string,
   locale: Locale,
 ): Promise<ProjectView | null> {
-  const doc = await fetchPublishedProjectBySlug(slug);
+  const [doc, siteSettings] = await Promise.all([
+    fetchPublishedProjectBySlug(slug),
+    fetchPublicSiteSettings(),
+  ]);
   if (doc) return firestoreProjectToView(doc, locale);
+  if (siteSettings?.catalogSeeded) return null;
   return (
     legacyProjectViews(locale).find((view) => view.slug === slug) ?? null
   );
 }
 
 export async function getProjectSlugs(): Promise<ContentSlugEntry[]> {
-  const docs = await fetchPublishedProjects();
-  if (docs && docs.length > 0) {
-    return docs.map((doc) => ({
-      slug: doc.slug,
-      updated:
-        timestampToIso(doc.updatedAt) ?? timestampToIso(doc.createdAt),
-    }));
-  }
-  return legacyProjectViews(defaultLocale).map((view) => ({
-    slug: view.slug,
-    updated: view.lastUpdated,
+  const [docs, siteSettings] = await Promise.all([
+    fetchPublishedProjects(),
+    fetchPublicSiteSettings(),
+  ]);
+  const fromDb = (docs ?? []).map((doc) => ({
+    slug: doc.slug,
+    updated:
+      timestampToIso(doc.updatedAt) ?? timestampToIso(doc.createdAt),
   }));
+  if (siteSettings?.catalogSeeded) return fromDb;
+  const dbSlugs = new Set(fromDb.map((entry) => entry.slug));
+  const legacy = legacyProjectViews(defaultLocale)
+    .filter((view) => !dbSlugs.has(view.slug))
+    .map((view) => ({
+      slug: view.slug,
+      updated: view.lastUpdated,
+    }));
+  return [...fromDb, ...legacy];
 }

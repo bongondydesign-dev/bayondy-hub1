@@ -5,10 +5,14 @@ import Link from "next/link";
 import { ArrowUpRight, FolderOpen } from "lucide-react";
 import { getDictionary } from "@/data/translations";
 import type { Locale } from "@/lib/i18n";
-import { firestoreProjectToView } from "@/lib/content/adapters";
+import { legacyProjectViews } from "@/lib/content/legacy";
+import { mergeProjectViews } from "@/lib/content/merge";
 import type { ProjectView } from "@/lib/content/model";
 import { selectFeaturedProject } from "@/lib/content/selection";
-import { fetchPublishedProjects } from "@/lib/firebase/firestore";
+import {
+  fetchPublicSiteSettings,
+  fetchPublishedProjects,
+} from "@/lib/firebase/firestore";
 import { Button } from "@/components/ui/Button";
 import { Reveal } from "@/components/ui/Reveal";
 import { ProjectCard } from "./ProjectCard";
@@ -30,10 +34,19 @@ export function ProjectsContent({ locale, initial }: ProjectsContentProps) {
 
   useEffect(() => {
     let cancelled = false;
-    fetchPublishedProjects().then((docs) => {
-      if (cancelled || !docs) return;
-      setViews(docs.map((doc) => firestoreProjectToView(doc, locale)));
-    });
+    Promise.all([fetchPublishedProjects(), fetchPublicSiteSettings()]).then(
+      ([docs, siteSettings]) => {
+        if (cancelled || !docs) return;
+        setViews(
+          mergeProjectViews(
+            docs,
+            legacyProjectViews(locale),
+            locale,
+            siteSettings?.catalogSeeded === true,
+          ),
+        );
+      },
+    );
     return () => {
       cancelled = true;
     };

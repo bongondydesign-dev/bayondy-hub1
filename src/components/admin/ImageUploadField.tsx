@@ -12,13 +12,10 @@ import { Field } from "./ui";
 /**
  * Champ image BAYONDY ADMIN (§15) — logos, couvertures, galeries.
  *
- * Firebase Storage disponible → téléversement validé (jpg/jpeg/png/webp,
- * 2 Mo max, nom unique), progression visible, aperçu, remplacement et
- * suppression.
- *
- * Storage indisponible (certains projets Spark) → champ URL https avec
- * aperçu : aucune fonctionnalité bloquée. Le motif est expliqué dans
- * l'interface, pas seulement dans la documentation.
+ * Prend en charge le téléversement Firebase Storage (avec aperçu,
+ * progression, remplacement et suppression) ET la saisie directe d'une
+ * URL https (toujours disponible en secours si le bucket Storage n'est
+ * pas activé sur le projet Spark).
  */
 export function ImageUploadField({
   label,
@@ -57,7 +54,11 @@ export function ImageUploadField({
       const url = await uploadResourceImageWithProgress(folder, file, setProgress);
       onChange(url);
     } catch (cause) {
-      setUploadError(cause instanceof Error ? cause.message : "Téléversement impossible.");
+      setUploadError(
+        cause instanceof Error
+          ? `${cause.message} Vous pouvez aussi coller une URL https ci-dessous.`
+          : "Téléversement impossible — collez une URL https ci-dessous.",
+      );
     }
     setProgress(null);
     if (inputRef.current) inputRef.current.value = "";
@@ -104,60 +105,58 @@ export function ImageUploadField({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {storageReady ? (
-            <>
-              <input
-                ref={inputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-                className="hidden"
-                onChange={(event) => void onFile(event.target.files?.[0])}
-              />
+        {storageReady ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+              className="hidden"
+              onChange={(event) => void onFile(event.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={pick}
+              disabled={progress !== null}
+              className="inline-flex items-center gap-2 rounded-lg border border-ice/[0.12] bg-white/[0.03] px-3 py-2 text-[0.75rem] font-medium text-ice/80 transition-colors hover:border-ice/[0.22] disabled:opacity-50"
+            >
+              {progress !== null ? (
+                <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <ImageUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              {value ? "Remplacer" : "Téléverser"}
+            </button>
+            {value ? (
               <button
                 type="button"
-                onClick={pick}
-                disabled={progress !== null}
-                className="inline-flex items-center gap-2 rounded-lg border border-ice/[0.12] bg-white/[0.03] px-3 py-2 text-[0.75rem] font-medium text-ice/80 transition-colors hover:border-ice/[0.22] disabled:opacity-50"
+                onClick={() => onChange(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/[0.06] px-3 py-2 text-[0.75rem] font-medium text-brand-light transition-colors hover:bg-brand/[0.12]"
               >
-                {progress !== null ? (
-                  <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <ImageUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                )}
-                {value ? "Remplacer" : "Téléverser"}
+                <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Retirer
               </button>
-              {value ? (
-                <button
-                  type="button"
-                  onClick={() => onChange(null)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/[0.06] px-3 py-2 text-[0.75rem] font-medium text-brand-light transition-colors hover:bg-brand/[0.12]"
-                >
-                  <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  Retirer
-                </button>
-              ) : null}
-            </>
-          ) : (
-            <input
-              type="url"
-              value={value ?? ""}
-              onChange={(event) => onChange(event.target.value || null)}
-              placeholder="https://exemple.com/image.jpg"
-              className="w-full rounded-lg border border-ice/[0.1] bg-white/[0.03] px-3 py-2 text-[0.8125rem] text-ice placeholder:text-ice/30 outline-none transition-colors focus:border-brand/60"
-            />
-          )}
-        </div>
+            ) : null}
+          </div>
+        ) : null}
 
-        {!storageReady ? (
-          <p className="text-[0.6875rem] leading-snug text-ice/35">
-            Storage non configuré sur ce projet (plan Spark) — collez une URL
-            d&apos;image https. Activez Storage (plan Blaze) pour le
-            téléversement direct.
-          </p>
-        ) : (
-          <p className="text-[0.6875rem] text-ice/35">JPG, PNG ou WebP — 2 Mo max.</p>
-        )}
+        <input
+          type="url"
+          value={value ?? ""}
+          onChange={(event) => onChange(event.target.value || null)}
+          placeholder={
+            storageReady
+              ? "ou collez une URL https://exemple.com/image.jpg"
+              : "https://exemple.com/image.jpg"
+          }
+          className="w-full rounded-lg border border-ice/[0.1] bg-white/[0.03] px-3 py-2 text-[0.8125rem] text-ice placeholder:text-ice/30 outline-none transition-colors focus:border-brand/60"
+        />
+
+        <p className="text-[0.6875rem] leading-snug text-ice/35">
+          {storageReady
+            ? "JPG, PNG ou WebP (2 Mo max) ou URL directe https."
+            : "Storage non configuré sur ce projet — collez une URL d'image https."}
+        </p>
       </div>
     </Field>
   );

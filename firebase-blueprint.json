@@ -397,6 +397,10 @@
           "type": "array",
           "description": "Supported locales list (bounded array <= 10)."
         },
+        "catalogSeeded": {
+          "type": "boolean",
+          "description": "Whether the starter catalog has been imported into Firestore."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",

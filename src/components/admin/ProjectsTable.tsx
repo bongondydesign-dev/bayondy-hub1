@@ -465,14 +465,14 @@ function RowLink({
   icon: LucideIcon;
 }) {
   return (
-    <a
+    <Link
       href={href}
       aria-label={label}
       title={label}
       className="grid size-8 place-items-center rounded-lg text-ice/55 transition-colors hover:bg-white/[0.05] hover:text-ice"
     >
       <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-    </a>
+    </Link>
   );
 }
 

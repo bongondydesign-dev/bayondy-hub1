@@ -2,17 +2,20 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { LoaderCircle, Save, Send } from "lucide-react";
+import { Eye, LoaderCircle, Save, Send } from "lucide-react";
+import { legacyProjectCategories } from "@/lib/content/legacy";
 import {
   createProject,
   firestoreErrorMessage,
   listAdminCategories,
+  slugExists,
   updateProject,
   type AdminCategory,
   type AdminProject,
   type ProjectPayload,
 } from "@/lib/firebase/admin-data";
 import { ImageUploadField } from "./ImageUploadField";
+import { ProjectPreviewModal } from "./ProjectPreviewModal";
 import { SlugField } from "./SlugField";
 import { parseRichText, serializeRichText, RICH_TEXT_HELP } from "./rich-text";
 import { Field, Select, Textarea, TextInput, Toggle, AdminButton } from "./ui";
@@ -41,13 +44,22 @@ interface LocaleDraft {
   description: string;
 }
 
-function isValidHttpUrl(value: string): boolean {
+function normalizeHttpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
-    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-    return url.protocol === "http:" || url.protocol === "https:";
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (!url.hostname.includes(".")) return null;
+    return url.toString();
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isValidHttpUrl(value: string): boolean {
+  return normalizeHttpUrl(value) !== null;
 }
 
 export function ProjectForm({
@@ -90,6 +102,7 @@ export function ProjectForm({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"draft" | "publish" | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,19 +118,48 @@ export function ProjectForm({
     };
   }, []);
 
-  const categoryOptions = useMemo(() => {
-    const usable = (categories ?? []).filter(
+  const usableCategories = useMemo(() => {
+    const fromDb = (categories ?? []).filter(
       (category) => category.type === "Project" || category.type === "Both",
     );
+    if (fromDb.length > 0) return fromDb;
+    if (categories === null) return [];
     return [
-      { value: "", label: usable.length ? "— Choisir une catégorie —" : "— Aucune catégorie —" },
-      ...usable.map((category) => ({ value: category.id, label: category.name })),
+      ...legacyProjectCategories("fr").map((cat, idx) => ({
+        id: `cat_${cat.slug}`,
+        name: cat.name,
+        slug: cat.slug,
+        description: null,
+        icon: cat.icon,
+        type: "Project",
+        order: (idx + 1) * 10,
+        published: true,
+        updatedAtIso: null,
+      })),
+      {
+        id: "cat_web",
+        name: "Web",
+        slug: "web",
+        description: null,
+        icon: "globe",
+        type: "Both",
+        order: 60,
+        published: true,
+        updatedAtIso: null,
+      },
     ];
   }, [categories]);
 
+  const categoryOptions = useMemo(() => {
+    return [
+      { value: "", label: usableCategories.length ? "— Choisir une catégorie —" : "— Chargement… —" },
+      ...usableCategories.map((category) => ({ value: category.id, label: category.name })),
+    ];
+  }, [usableCategories]);
+
   const selectedCategory = useMemo(
-    () => (categories ?? []).find((category) => category.id === categoryId) ?? null,
-    [categories, categoryId],
+    () => usableCategories.find((category) => category.id === categoryId) ?? null,
+    [usableCategories, categoryId],
   );
 
   const validate = (): boolean => {
@@ -125,11 +167,14 @@ export function ProjectForm({
     if (!title.trim()) next.title = "Le titre est obligatoire.";
     if (!slug.trim()) next.slug = "Le slug est obligatoire.";
     if (!shortDescription.trim()) next.shortDescription = "La description courte est obligatoire.";
-    if (projectUrl.trim() && !isValidHttpUrl(projectUrl.trim())) {
+    if (projectUrl.trim() && !isValidHttpUrl(projectUrl)) {
       next.projectUrl = "URL invalide — adresse http(s) complète attendue.";
     }
-    if (githubUrl.trim() && !isValidHttpUrl(githubUrl.trim())) {
+    if (githubUrl.trim() && !isValidHttpUrl(githubUrl)) {
       next.githubUrl = "URL GitHub invalide.";
+    }
+    if (coverImageUrl && !isValidHttpUrl(coverImageUrl)) {
+      next.coverImageUrl = "URL d'image de couverture invalide.";
     }
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -153,14 +198,19 @@ export function ProjectForm({
     slug: slug.trim(),
     shortDescription: shortDescription.trim(),
     description: parseRichText(description),
-    categoryId: selectedCategory?.id ?? null,
-    categorySlug: selectedCategory?.slug ?? null,
-    categoryName: selectedCategory?.name ?? null,
+    categoryId: selectedCategory?.id ?? (categoryId || null),
+    categorySlug: selectedCategory?.slug ?? (initial?.categorySlug ?? null),
+    categoryName: selectedCategory?.name ?? (initial?.categoryName ?? null),
     status,
-    coverImageUrl,
-    gallery: gallery.filter((image) => image.url),
-    projectUrl: projectUrl.trim() || null,
-    githubUrl: githubUrl.trim() || null,
+    coverImageUrl: coverImageUrl ? normalizeHttpUrl(coverImageUrl) : null,
+    gallery: gallery
+      .map((image) => ({
+        url: normalizeHttpUrl(image.url) ?? "",
+        alt: image.alt.trim(),
+      }))
+      .filter((image) => image.url !== ""),
+    projectUrl: projectUrl.trim() ? normalizeHttpUrl(projectUrl) : null,
+    githubUrl: githubUrl.trim() ? normalizeHttpUrl(githubUrl) : null,
     technologies: technologiesText
       .split(",")
       .map((tech) => tech.trim())
@@ -185,6 +235,16 @@ export function ProjectForm({
     const publishedState = target === "publish" ? true : published;
     setBusy(target);
     try {
+      const duplicate = await slugExists("projects", slug.trim(), projectId);
+      if (duplicate) {
+        setErrors((current) => ({
+          ...current,
+          slug: "Ce slug existe déjà — choisissez un autre slug.",
+        }));
+        toast.error("Ce slug est déjà utilisé par un autre projet.");
+        setBusy(null);
+        return;
+      }
       const payload = { ...buildPayload(), published: publishedState };
       if (mode === "create") {
         await createProject(payload);
@@ -195,7 +255,11 @@ export function ProjectForm({
         );
       } else {
         await updateProject(projectId!, payload);
-        toast.success("Projet mis à jour.");
+        toast.success(
+          publishedState
+            ? "Projet mis à jour — publié sur le HUB."
+            : "Projet mis à jour — enregistré en brouillon.",
+        );
       }
       router.push("/admin/projects");
     } catch (cause) {
@@ -282,6 +346,7 @@ export function ProjectForm({
             value={coverImageUrl}
             onChange={setCoverImageUrl}
             folder="projects"
+            error={errors.coverImageUrl}
             hint="Visuel principal — 16:9 conseillé"
           />
           <div className="flex flex-col gap-5">
@@ -499,7 +564,38 @@ export function ProjectForm({
           ) : null}
           Save Draft
         </AdminButton>
+        <AdminButton
+          type="button"
+          variant="ghost"
+          icon={Eye}
+          onClick={() => setPreviewOpen(true)}
+          disabled={busy !== null}
+        >
+          Aperçu
+        </AdminButton>
       </div>
+
+      <ProjectPreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        data={{
+          title: title.trim() || "Sans titre",
+          shortDescription: shortDescription.trim(),
+          description: parseRichText(description),
+          coverImageUrl,
+          categoryName: selectedCategory?.name ?? "Sans catégorie",
+          status,
+          technologies: technologiesText
+            .split(",")
+            .map((tech) => tech.trim())
+            .filter(Boolean),
+          tags: tagsText
+            .split(",")
+            .map((tag) => tag.trim())
+            .filter(Boolean),
+          published,
+        }}
+      />
     </form>
   );
 }

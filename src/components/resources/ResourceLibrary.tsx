@@ -5,7 +5,7 @@ import { SearchX } from "lucide-react";
 import type { Locale } from "@/lib/i18n";
 import type { ResourceView } from "@/lib/content/model";
 import { matchesAllTokens } from "@/lib/content/search";
-import { useLiveResources } from "./use-live-resources";
+import { useResourceViews } from "./ResourcesLiveProvider";
 import type { ResourceUiLabels } from "./labels";
 import type { CategoryFilter, SelectFilter } from "./ResourceFilters";
 import { ResourceFilters } from "./ResourceFilters";
@@ -32,7 +32,6 @@ interface ResourceLibraryProps {
  */
 export function ResourceLibrary({
   items,
-  locale,
   labels,
   detailBase,
   categories,
@@ -41,19 +40,27 @@ export function ResourceLibrary({
   pricingOptions,
   languages,
 }: ResourceLibraryProps) {
-  /* Contenu initial (statique) puis contenu vivant (Firestore publié). */
-  const liveItems = useLiveResources(items, locale);
-  /* Les catégories suivent le contenu vivant : comptes recalculés. */
-  const liveCategories = useMemo(
-    () =>
-      categories
-        .map((category) => ({
-          ...category,
-          count: liveItems.filter((item) => item.category === category.id).length,
-        }))
-        .filter((category) => category.count > 0),
-    [categories, liveItems],
-  );
+  /* Contenu initial (statique) puis contenu vivant via ResourcesLiveProvider. */
+  const contextViews = useResourceViews();
+  const liveItems = contextViews.length > 0 ? contextViews : items;
+  /* Les catégories suivent le contenu vivant : comptes recalculés + nouvelles catégories. */
+  const liveCategories = useMemo(() => {
+    const known = new Map<string, string>(
+      categories.map((category) => [category.id, category.label]),
+    );
+    for (const item of liveItems) {
+      if (item.category && !known.has(item.category)) {
+        known.set(item.category, item.categoryLabel || item.category);
+      }
+    }
+    return [...known.entries()]
+      .map(([id, label]) => ({
+        id,
+        label,
+        count: liveItems.filter((item) => item.category === id).length,
+      }))
+      .filter((category) => category.count > 0);
+  }, [categories, liveItems]);
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");

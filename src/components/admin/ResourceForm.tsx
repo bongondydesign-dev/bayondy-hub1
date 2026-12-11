@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Eye,
@@ -9,10 +10,12 @@ import {
   Send,
 } from "lucide-react";
 import type { Locale } from "@/lib/i18n";
+import { legacyResourceCategories } from "@/lib/content/legacy";
 import {
   createResource,
   firestoreErrorMessage,
   listAdminCategories,
+  slugExists,
   updateResource,
   type AdminCategory,
   type AdminLocalizedText,
@@ -129,13 +132,22 @@ function buildLocales(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function isValidHttpUrl(value: string): boolean {
+function normalizeHttpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
-    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-    return url.protocol === "http:" || url.protocol === "https:";
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (!url.hostname.includes(".")) return null;
+    return url.toString();
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isValidHttpUrl(value: string): boolean {
+  return normalizeHttpUrl(value) !== null;
 }
 
 export function ResourceForm({
@@ -199,20 +211,39 @@ export function ResourceForm({
     };
   }, []);
 
-  const categoryOptions = useMemo(() => {
-    const usable = (categories ?? []).filter(
-      (category) =>
-        category.type === "Resource" || category.type === "Both",
+  const usableCategories = useMemo(() => {
+    const fromDb = (categories ?? []).filter(
+      (category) => category.type === "Resource" || category.type === "Both",
     );
-    return [
-      { value: "", label: usable.length ? "— Choisir une catégorie —" : "— Aucune catégorie —" },
-      ...usable.map((category) => ({ value: category.id, label: category.name })),
-    ];
+    if (fromDb.length > 0) return fromDb;
+    if (categories === null) return [];
+    return legacyResourceCategories("fr").map((cat, idx) => ({
+      id: `cat_${cat.slug}`,
+      name: cat.name,
+      slug: cat.slug,
+      description: null,
+      icon: cat.icon,
+      type: "Resource",
+      order: (idx + 1) * 10,
+      published: true,
+      updatedAtIso: null,
+    }));
   }, [categories]);
 
+  const usingFallbackCategories =
+    categories !== null &&
+    categories.filter((c) => c.type === "Resource" || c.type === "Both").length === 0;
+
+  const categoryOptions = useMemo(() => {
+    return [
+      { value: "", label: usableCategories.length ? "— Choisir une catégorie —" : "— Chargement… —" },
+      ...usableCategories.map((category) => ({ value: category.id, label: category.name })),
+    ];
+  }, [usableCategories]);
+
   const selectedCategory = useMemo(
-    () => (categories ?? []).find((category) => category.id === categoryId) ?? null,
-    [categories, categoryId],
+    () => usableCategories.find((category) => category.id === categoryId) ?? null,
+    [usableCategories, categoryId],
   );
 
   const validate = (target: "draft" | "publish"): boolean => {
@@ -223,8 +254,11 @@ export function ResourceForm({
       next.shortDescription = "La description courte est obligatoire.";
     if (!officialUrl.trim()) {
       next.officialUrl = "L'URL officielle est obligatoire.";
-    } else if (!isValidHttpUrl(officialUrl.trim())) {
+    } else if (!isValidHttpUrl(officialUrl)) {
       next.officialUrl = "URL invalide — utilisez une adresse http(s) complète.";
+    }
+    if (logoUrl && !isValidHttpUrl(logoUrl)) {
+      next.logoUrl = "URL de logo invalide.";
     }
     if (coverImageUrl && !isValidHttpUrl(coverImageUrl)) {
       next.coverImageUrl = "URL d'image invalide.";
@@ -241,16 +275,16 @@ export function ResourceForm({
     slug: slug.trim(),
     shortDescription: shortDescription.trim(),
     description: parseRichText(description),
-    categoryId: selectedCategory?.id ?? null,
-    categorySlug: selectedCategory?.slug ?? null,
-    categoryName: selectedCategory?.name ?? null,
+    categoryId: selectedCategory?.id ?? (categoryId || null),
+    categorySlug: selectedCategory?.slug ?? (initial?.categorySlug ?? null),
+    categoryName: selectedCategory?.name ?? (initial?.categoryName ?? null),
     type,
     level,
     pricing,
     language: languages,
-    officialUrl: officialUrl.trim(),
-    logoUrl,
-    coverImageUrl,
+    officialUrl: normalizeHttpUrl(officialUrl) ?? officialUrl.trim(),
+    logoUrl: logoUrl ? normalizeHttpUrl(logoUrl) : null,
+    coverImageUrl: coverImageUrl ? normalizeHttpUrl(coverImageUrl) : null,
     tags: tagsText
       .split(",")
       .map((tag) => tag.trim().toLowerCase())
@@ -278,6 +312,16 @@ export function ResourceForm({
     const publishedState = target === "publish" ? true : published;
     setBusy(target);
     try {
+      const duplicate = await slugExists("resources", slug.trim(), resourceId);
+      if (duplicate) {
+        setErrors((current) => ({
+          ...current,
+          slug: "Ce slug existe déjà — choisissez un autre slug.",
+        }));
+        toast.error("Ce slug est déjà utilisé par une autre resource.");
+        setBusy(null);
+        return;
+      }
       const payload = { ...buildPayload(), published: publishedState };
       if (mode === "create") {
         const id = await createResource(payload);
@@ -449,6 +493,7 @@ export function ResourceForm({
             value={logoUrl}
             onChange={setLogoUrl}
             folder="resources"
+            error={errors.logoUrl}
             compact
             hint="Facultatif — tuile carrée"
           />
@@ -461,6 +506,15 @@ export function ResourceForm({
             hint="Facultative — 16:9 conseillé"
           />
         </div>
+        {usingFallbackCategories ? (
+          <p className="text-[0.75rem] leading-snug text-ice/40">
+            Catégories par défaut affichées en attendant votre liste personnalisée dans{" "}
+            <Link href="/admin/categories" className="text-brand-light hover:underline">
+              Categories
+            </Link>
+            .
+          </p>
+        ) : null}
       </section>
 
       {/* RECOMMANDATION BAYONDY */}

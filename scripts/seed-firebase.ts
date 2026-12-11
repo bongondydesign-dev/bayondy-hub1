@@ -547,6 +547,7 @@ async function main() {
       siteName: "BAYONDY HUB",
       defaultLocale: "ht",
       locales: LOCALES,
+      catalogSeeded: true,
     },
   );
   counts.set("settings", { created: counts.get("settings")!.created + 1, updated: 0 });

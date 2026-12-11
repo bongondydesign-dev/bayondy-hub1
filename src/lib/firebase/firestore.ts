@@ -1,5 +1,7 @@
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -521,4 +523,25 @@ export function fetchPublishedProjectBySlug(
     slug,
     projectFromSnapshot,
   );
+}
+
+export interface PublicSiteSettings {
+  catalogSeeded: boolean;
+}
+
+/** Réglages publics (`settings/site`) — indique si le catalogue de base est importé. */
+export async function fetchPublicSiteSettings(): Promise<PublicSiteSettings | null> {
+  const db = getFirebaseDb();
+  if (!isFirebaseConfigured() || !db) return null;
+  try {
+    const snapshot = await getDoc(doc(db, "settings", "site"));
+    if (!snapshot.exists()) return { catalogSeeded: false };
+    const data = snapshot.data() as Record<string, unknown>;
+    return { catalogSeeded: data.catalogSeeded === true };
+  } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.GET, "settings/site");
+    }
+    return logFailure("settings:site", error);
+  }
 }
