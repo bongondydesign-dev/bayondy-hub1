@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { LoaderCircle, LockKeyhole } from "lucide-react";
-import { signInAdmin } from "@/lib/firebase/auth";
+import { signInAdmin, signInAdminWithGoogle } from "@/lib/firebase/auth";
 import { useAdminAuth } from "@/components/admin/AdminAuth";
 import { Field, TextInput } from "@/components/admin/ui";
 
@@ -38,6 +38,28 @@ function LoginForm() {
       window.location.replace(safeNext);
     }
   }, [state.phase, safeNext]);
+
+  const onGoogleSignIn = async () => {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await signInAdminWithGoogle();
+      if (result.error) {
+        setError(result.error);
+        setBusy(false);
+        return;
+      }
+      if (result.user) {
+        window.location.replace(safeNext);
+        return;
+      }
+      setError("Connexion Google impossible — réessayez.");
+    } catch {
+      setError("Réseau indisponible — vérifiez la connexion.");
+    }
+    setBusy(false);
+  };
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -96,6 +118,24 @@ function LoginForm() {
           </h1>
         </div>
 
+        <button
+          type="button"
+          onClick={() => void onGoogleSignIn()}
+          disabled={busy}
+          className="inline-flex items-center justify-center gap-2.5 rounded-lg border border-ice/[0.14] bg-white/[0.04] px-4 py-2.5 text-[0.875rem] font-medium text-ice transition-colors duration-200 hover:border-ice/[0.26] hover:bg-white/[0.07] disabled:pointer-events-none disabled:opacity-45"
+        >
+          {busy ? (
+            <LoaderCircle className="size-4 animate-spin" strokeWidth={2} aria-hidden="true" />
+          ) : null}
+          Se connecter avec Google
+        </button>
+
+        <div className="flex items-center gap-3 text-[0.625rem] font-mono tracking-[0.2em] text-ice/30 uppercase">
+          <span className="h-px flex-1 bg-ice/[0.08]" />
+          <span>ou</span>
+          <span className="h-px flex-1 bg-ice/[0.08]" />
+        </div>
+
         <Field label="E-mail" required>
           <TextInput
             type="email"
@@ -151,9 +191,8 @@ function LoginForm() {
         </button>
 
         <p className="text-center text-[0.6875rem] leading-relaxed text-ice/35">
-          Aucune inscription publique. Un compte est créé par
-          l&apos;administrateur technique via la console Firebase, puis
-          promu dans la collection <span className="font-mono">admins</span>.
+          Aucune inscription publique. L&apos;accès est réservé aux
+          administrateurs autorisés dans Firebase.
         </p>
       </form>
 

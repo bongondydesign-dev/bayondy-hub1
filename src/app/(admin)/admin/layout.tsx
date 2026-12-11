@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { AdminAuthProvider, AdminGuard } from "@/components/admin/AdminAuth";
+import { AdminErrorBoundary } from "@/components/admin/AdminErrorBoundary";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { ToastProvider } from "@/components/admin/Toast";
 
@@ -19,15 +20,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <ToastProvider>
-      <AdminAuthProvider>
-        {isLogin ? (
-          children
-        ) : (
-          <AdminGuard>
-            <AdminShell>{children}</AdminShell>
-          </AdminGuard>
-        )}
-      </AdminAuthProvider>
+      <AdminErrorBoundary>
+        <AdminAuthProvider>
+          {isLogin ? (
+            children
+          ) : (
+            <AdminGuard>
+              <AdminShell>{children}</AdminShell>
+            </AdminGuard>
+          )}
+        </AdminAuthProvider>
+      </AdminErrorBoundary>
     </ToastProvider>
   );
 }

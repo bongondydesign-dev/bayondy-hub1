@@ -1,0 +1,541 @@
+{
+  "entities": {
+    "Resource": {
+      "title": "Resource",
+      "description": "Curated learning resource, tool, course, or reference item in BAYONDY HUB.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Resource display title."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "description": "URL-safe unique slug."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Concise summary shown on cards and previews."
+        },
+        "description": {
+          "type": "array",
+          "description": "Structured rich-text blocks (para, heading, quote, list)."
+        },
+        "categoryId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Referenced category document ID or null."
+        },
+        "categorySlug": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Denormalized category slug."
+        },
+        "categoryName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Denormalized category name."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "Tool",
+            "Website",
+            "Course",
+            "Ebook",
+            "Template",
+            "Software",
+            "Article",
+            "Kit",
+            "Other"
+          ],
+          "description": "Resource type classification."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "Beginner",
+            "Intermediate",
+            "Advanced",
+            "AllLevels"
+          ],
+          "description": "Target skill level."
+        },
+        "pricing": {
+          "type": "string",
+          "enum": [
+            "Free",
+            "Freemium",
+            "FreeWithRegistration",
+            "Paid"
+          ],
+          "description": "Pricing tier."
+        },
+        "language": {
+          "type": "array",
+          "description": "Supported languages of the resource (bounded array <= 20)."
+        },
+        "officialUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "External official URL."
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional logo image URL or null."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional cover image URL or null."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Searchable tags (bounded array <= 30)."
+        },
+        "features": {
+          "type": "array",
+          "description": "Key feature bullets (bounded array <= 50)."
+        },
+        "whyRecommended": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Editorial note explaining why the resource is recommended."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether the resource is featured."
+        },
+        "recommended": {
+          "type": "boolean",
+          "description": "Whether the resource is editor-recommended."
+        },
+        "popular": {
+          "type": "boolean",
+          "description": "Whether the resource is highlighted as popular."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Public visibility flag."
+        },
+        "dateAdded": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Editorial date string (ISO)."
+        },
+        "locales": {
+          "type": "object",
+          "description": "Optional localized overrides for ht, fr, and en."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "slug",
+        "shortDescription",
+        "description",
+        "type",
+        "level",
+        "pricing",
+        "language",
+        "officialUrl",
+        "tags",
+        "features",
+        "whyRecommended",
+        "featured",
+        "recommended",
+        "popular",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Ecosystem project showcased in BAYONDY PROJETS.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Project title."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "description": "URL-safe unique slug."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Concise project summary."
+        },
+        "description": {
+          "type": "array",
+          "description": "Structured rich-text blocks (para, heading, quote, list)."
+        },
+        "categoryId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Referenced category document ID or null."
+        },
+        "categorySlug": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Denormalized category slug."
+        },
+        "categoryName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Denormalized category name."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "InProgress",
+            "Completed",
+            "Archived"
+          ],
+          "description": "Project lifecycle status."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional cover image URL or null."
+        },
+        "gallery": {
+          "type": "array",
+          "description": "Project gallery image objects (bounded array <= 30)."
+        },
+        "projectUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional live project URL or null."
+        },
+        "githubUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional GitHub repository URL or null."
+        },
+        "technologies": {
+          "type": "array",
+          "description": "Technology stack list (bounded array <= 50)."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Project tags (bounded array <= 30)."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether the project is featured."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Public visibility flag."
+        },
+        "dateCreated": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Editorial creation date string (ISO)."
+        },
+        "locales": {
+          "type": "object",
+          "description": "Optional localized overrides for ht, fr, and en."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "slug",
+        "shortDescription",
+        "description",
+        "status",
+        "gallery",
+        "technologies",
+        "tags",
+        "featured",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Taxonomy category used to organize resources and projects.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Category display name."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "description": "URL-safe category slug."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional category description or null."
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Optional Lucide icon key or null."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "Resource",
+            "Project",
+            "Both"
+          ],
+          "description": "Target content type."
+        },
+        "order": {
+          "type": "number",
+          "description": "Display sort order."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Public visibility flag."
+        },
+        "locales": {
+          "type": "object",
+          "description": "Optional localized category names for ht, fr, en."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "type",
+        "published",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Server-managed administrator role marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Admin email address."
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Role label."
+        }
+      }
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public site configuration stored under settings/site.",
+      "type": "object",
+      "properties": {
+        "siteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Brand title of the hub."
+        },
+        "defaultLocale": {
+          "type": "string",
+          "enum": [
+            "ht",
+            "fr",
+            "en"
+          ],
+          "description": "Default site locale."
+        },
+        "locales": {
+          "type": "array",
+          "description": "Supported locales list (bounded array <= 10)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "siteName",
+        "defaultLocale",
+        "locales",
+        "updatedAt"
+      ]
+    },
+    "Suggestion": {
+      "title": "Suggestion",
+      "description": "Visitor-submitted resource suggestion awaiting admin moderation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Suggested resource name."
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Suggested resource URL."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Visitor description of the suggestion."
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Suggested category name or slug."
+        },
+        "submittedBy": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Submitter display name or handle."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending",
+            "Approved",
+            "Rejected"
+          ],
+          "description": "Moderation status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server moderation timestamp."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "description",
+        "category",
+        "submittedBy",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Write-only audit log entry created by administrators.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Action identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "action",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/resources/{resourceId}": {
+      "schema": {
+        "$ref": "#/entities/Resource"
+      },
+      "description": "Curated resources collection; publicly readable only when published == true."
+    },
+    "/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/Project"
+      },
+      "description": "Ecosystem projects collection; publicly readable only when published == true."
+    },
+    "/categories/{categoryId}": {
+      "schema": {
+        "$ref": "#/entities/Category"
+      },
+      "description": "Categories taxonomy collection; publicly readable only when published == true."
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Admin role allowlist keyed by Firebase Auth UID; readable only by the matching user."
+    },
+    "/settings/{docId}": {
+      "schema": {
+        "$ref": "#/entities/SiteSettings"
+      },
+      "description": "Site settings documents (e.g., settings/site); admin-managed."
+    },
+    "/suggestions/{suggestionId}": {
+      "schema": {
+        "$ref": "#/entities/Suggestion"
+      },
+      "description": "Visitor resource suggestions; public create with Pending status, admin-only read/moderate/delete."
+    },
+    "/adminLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/AdminLog"
+      },
+      "description": "Admin audit trail; admin-only append, no client reads or edits."
+    }
+  }
+}

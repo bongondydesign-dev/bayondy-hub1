@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { ShieldOff, LoaderCircle } from "lucide-react";
 import type { User } from "firebase/auth";
+import { testConnection } from "@/lib/firebase/config";
 import { observeUser, isCurrentUserAdmin, signOutAdmin } from "@/lib/firebase/auth";
 
 /**
@@ -34,6 +35,7 @@ type AdminAuthState =
 
 interface AdminAuthContextValue {
   state: AdminAuthState;
+  authReady: boolean;
   user: User | null;
   isAdmin: boolean;
   logout: () => Promise<void>;
@@ -56,6 +58,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    void testConnection();
     const unsubscribe = observeUser((user) => {
       void resolveRole(user);
     });
@@ -76,6 +79,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AdminAuthContextValue>(
     () => ({
       state,
+      authReady: state.phase !== "loading",
       user: state.phase === "admin" || state.phase === "forbidden" ? state.user : null,
       isAdmin: state.phase === "admin",
       logout,

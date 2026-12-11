@@ -1,6 +1,6 @@
 "use client";
 
-import { getFirebaseApp, isFirebaseStorageConfigured } from "./config";
+import { firebaseConfig, getFirebaseApp, isFirebaseStorageConfigured } from "./config";
 
 /** Réexport pratique pour les composants d'administration. */
 export { isFirebaseStorageConfigured };
@@ -84,7 +84,7 @@ export async function uploadResourceImage(
   const { getStorage, ref, uploadBytes, getDownloadURL } = await import(
     "firebase/storage"
   );
-  const storage = getStorage(app, process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+  const storage = getStorage(app, firebaseConfig.storageBucket);
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
   const uniqueName = `${Date.now()}-${globalThis.crypto.randomUUID()}.${extension}`;
   const objectRef = ref(storage, `${folder}/${uniqueName}`);
@@ -129,7 +129,7 @@ export async function uploadResourceImageWithProgress(
     uploadBytesResumable,
     getDownloadURL,
   } = await import("firebase/storage");
-  const storage = getStorage(app, process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+  const storage = getStorage(app, firebaseConfig.storageBucket);
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
   const uniqueName = `${Date.now()}-${globalThis.crypto.randomUUID()}.${extension}`;
   const objectRef = ref(storage, `${folder}/${uniqueName}`);

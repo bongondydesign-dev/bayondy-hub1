@@ -6,6 +6,7 @@ import {
   where,
 } from "firebase/firestore/lite";
 import { getFirebaseDb, isFirebaseConfigured } from "./config";
+import { handleFirestoreError, isPermissionError, OperationType } from "./errors";
 
 /**
  * Accès Firestore — collections, types de documents et lectures publiques.
@@ -379,6 +380,9 @@ async function getPublished<T>(
       fromSnapshot(doc.id, doc.data() as Record<string, unknown>),
     );
   } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.LIST, collectionName);
+    }
     return logFailure(scope, error);
   }
 }
@@ -461,6 +465,9 @@ export async function isSlugPublished(
     );
     return !snapshot.empty;
   } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.LIST, kind === "resource" ? "resources" : "projects");
+    }
     return logFailure(`${kind}:slug:${slug}`, error);
   }
 }
@@ -485,6 +492,9 @@ async function fetchPublishedBySlug<T>(
     const doc = snapshot.docs[0];
     return doc ? fromSnapshot(doc.id, doc.data() as Record<string, unknown>) : null;
   } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.LIST, collectionName);
+    }
     return logFailure(scope, error);
   }
 }

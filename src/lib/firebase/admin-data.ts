@@ -44,25 +44,24 @@ import {
  * admin reçoit permission-denied, même en forgeant la requête.
  */
 
-import { getFirebaseApp, isFirebaseConfigured } from "./config";
+import { firebaseConfig, getFirebaseApp, isFirebaseConfigured } from "./config";
+import {
+  handleFirestoreError,
+  OperationType,
+  parseFirestoreErrorInfo,
+} from "./errors";
 
 /* ------------------------------------------------------------------ */
 /* Instance Firestore « complète » réservée à l'administration         */
 /* ------------------------------------------------------------------ */
 
-/**
- * Le site public passe par le SDK lite (lectures REST, bundle réduit).
- * Les écritures de l'admin exigent le SDK complet (setDoc / updateDoc /
- * deleteDoc / count()) : on crée ici une instance distincte sur la MÊME
- * application Firebase — les deux coexistent sans conflit.
- */
 let cachedAdminDb: Firestore | null = null;
 
 function getAdminFirestore(): Firestore | null {
   const app = getFirebaseApp();
   if (!isFirebaseConfigured() || !app) return null;
   if (cachedAdminDb) return cachedAdminDb;
-  cachedAdminDb = getFirestore(app);
+  cachedAdminDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
   /* Développement local sur les émulateurs (aucun effet en production). */
   const emulatorHost = process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST;
@@ -138,10 +137,16 @@ function asBoolean(value: unknown): boolean {
 
 /** Message d'erreur lisible pour les codes Firestore courants. */
 export function firestoreErrorMessage(error: unknown): string {
+  const info = parseFirestoreErrorInfo(error);
+  const rawMessage = info ? info.error : error instanceof Error ? error.message : "";
   const code =
     typeof error === "object" && error !== null && "code" in error
       ? String((error as { code: unknown }).code)
-      : "";
+      : rawMessage.includes("Missing or insufficient permissions") ||
+          rawMessage.includes("permission-denied") ||
+          rawMessage.includes("PERMISSION_DENIED")
+        ? "permission-denied"
+        : "";
   const messages: Record<string, string> = {
     "permission-denied":
       "Action refusée par les règles Firestore — votre compte n'a pas le rôle administrateur.",
@@ -152,7 +157,7 @@ export function firestoreErrorMessage(error: unknown): string {
   };
   return (
     messages[code] ??
-    (error instanceof Error ? error.message : "Opération impossible — réessayez.")
+    (rawMessage || "Opération impossible — réessayez.")
   );
 }
 
@@ -422,16 +427,24 @@ async function countWhere(
   value: unknown,
 ): Promise<number> {
   const db = requireDb();
-  const snapshot = await getCountFromServer(
-    query(collection(db, collectionName), where(field, "==", value)),
-  );
-  return snapshot.data().count;
+  try {
+    const snapshot = await getCountFromServer(
+      query(collection(db, collectionName), where(field, "==", value)),
+    );
+    return snapshot.data().count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
 }
 
 async function countAll(collectionName: string): Promise<number> {
   const db = requireDb();
-  const snapshot = await getCountFromServer(query(collection(db, collectionName)));
-  return snapshot.data().count;
+  try {
+    const snapshot = await getCountFromServer(query(collection(db, collectionName)));
+    return snapshot.data().count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
 }
 
 export interface AdminStats {
@@ -494,18 +507,22 @@ async function listPage<T>(
   cursor: QueryDocumentSnapshot<DocumentData> | null,
 ): Promise<AdminPage<T>> {
   const db = requireDb();
-  const constraints = [
-    orderBy(orderField, "desc"),
-    ...(cursor ? [startAfter(cursor)] : []),
-    fbLimit(pageSize),
-  ];
-  const snapshot = await getDocs(query(collection(db, collectionName), ...constraints));
-  const items = snapshot.docs.map(fromSnapshot);
-  const last = snapshot.docs[snapshot.docs.length - 1] ?? null;
-  return {
-    items,
-    nextCursor: snapshot.docs.length === pageSize && last ? last : null,
-  };
+  try {
+    const constraints = [
+      orderBy(orderField, "desc"),
+      ...(cursor ? [startAfter(cursor)] : []),
+      fbLimit(pageSize),
+    ];
+    const snapshot = await getDocs(query(collection(db, collectionName), ...constraints));
+    const items = snapshot.docs.map(fromSnapshot);
+    const last = snapshot.docs[snapshot.docs.length - 1] ?? null;
+    return {
+      items,
+      nextCursor: snapshot.docs.length === pageSize && last ? last : null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
 }
 
 export function listAdminResources(
@@ -534,28 +551,36 @@ export async function listAdminSuggestionsByStatus(
   status: SuggestionStatus,
 ): Promise<AdminSuggestion[]> {
   const db = requireDb();
-  const snapshot = await getDocs(
-    query(collection(db, "suggestions"), where("status", "==", status), fbLimit(100)),
-  );
-  return snapshot.docs
-    .map(suggestionFromSnapshot)
-    .sort((a, b) => (b.createdAtIso ?? "").localeCompare(a.createdAtIso ?? ""));
+  try {
+    const snapshot = await getDocs(
+      query(collection(db, "suggestions"), where("status", "==", status), fbLimit(100)),
+    );
+    return snapshot.docs
+      .map(suggestionFromSnapshot)
+      .sort((a, b) => (b.createdAtIso ?? "").localeCompare(a.createdAtIso ?? ""));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, "suggestions");
+  }
 }
 
 /** Catégories — collection volontairement petite (≤ 100), une seule lecture. */
 export async function listAdminCategories(): Promise<AdminCategory[]> {
   const db = requireDb();
-  const snapshot = await getDocs(
-    query(collection(db, "categories"), fbLimit(100)),
-  );
-  return snapshot.docs
-    .map(categoryFromSnapshot)
-    .sort((a, b) => {
-      const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
-      const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
-      if (orderA !== orderB) return orderA - orderB;
-      return a.name.localeCompare(b.name);
-    });
+  try {
+    const snapshot = await getDocs(
+      query(collection(db, "categories"), fbLimit(100)),
+    );
+    return snapshot.docs
+      .map(categoryFromSnapshot)
+      .sort((a, b) => {
+        const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
+        const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
+        if (orderA !== orderB) return orderA - orderB;
+        return a.name.localeCompare(b.name);
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, "categories");
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -571,24 +596,26 @@ async function searchByTitle<T>(
   const db = requireDb();
   const value = searchTerm.trim();
   if (!value) return [];
-  // Insensible à la casse pour les majuscules : on interroge le champ
-  // `title` tel quel ; le raffinement se fait côté client (filtre local).
-  const snapshot = await getDocs(
-    query(
-      collection(db, collectionName),
-      orderBy(orderField),
-      startAt(value),
-      endAt(value + "\uf8ff"),
-      fbLimit(20),
-    ),
-  );
-  const needle = value.toLowerCase();
-  return snapshot.docs
-    .map(fromSnapshot)
-    .filter((item) => {
-      const title = (item as { title?: string }).title ?? "";
-      return title.toLowerCase().includes(needle);
-    });
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, collectionName),
+        orderBy(orderField),
+        startAt(value),
+        endAt(value + "\uf8ff"),
+        fbLimit(20),
+      ),
+    );
+    const needle = value.toLowerCase();
+    return snapshot.docs
+      .map(fromSnapshot)
+      .filter((item) => {
+        const title = (item as { title?: string }).title ?? "";
+        return title.toLowerCase().includes(needle);
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
 }
 
 export function searchAdminResources(term: string): Promise<AdminResource[]> {
@@ -619,14 +646,24 @@ export function filterAdminCategories(
 
 export async function getAdminResource(id: string): Promise<AdminResource | null> {
   const db = requireDb();
-  const snapshot = await getDoc(doc(db, "resources", id));
-  return snapshot.exists() ? resourceFromSnapshot(snapshot as QueryDocumentSnapshot<DocumentData>) : null;
+  const path = `resources/${id}`;
+  try {
+    const snapshot = await getDoc(doc(db, "resources", id));
+    return snapshot.exists() ? resourceFromSnapshot(snapshot as QueryDocumentSnapshot<DocumentData>) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 export async function getAdminProject(id: string): Promise<AdminProject | null> {
   const db = requireDb();
-  const snapshot = await getDoc(doc(db, "projects", id));
-  return snapshot.exists() ? projectFromSnapshot(snapshot as QueryDocumentSnapshot<DocumentData>) : null;
+  const path = `projects/${id}`;
+  try {
+    const snapshot = await getDoc(doc(db, "projects", id));
+    return snapshot.exists() ? projectFromSnapshot(snapshot as QueryDocumentSnapshot<DocumentData>) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -639,19 +676,85 @@ export async function slugExists(
   excludeId?: string,
 ): Promise<boolean> {
   const db = requireDb();
-  const snapshot = await getDocs(
-    query(
-      collection(db, kind),
-      where("slug", "==", slug),
-      fbLimit(2),
-    ),
-  );
-  if (snapshot.empty) return false;
-  if (snapshot.size === 1) {
-    const only = snapshot.docs[0];
-    return excludeId ? only.id !== excludeId : true;
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, kind),
+        where("slug", "==", slug),
+        fbLimit(2),
+      ),
+    );
+    if (snapshot.empty) return false;
+    if (snapshot.size === 1) {
+      const only = snapshot.docs[0];
+      return excludeId ? only.id !== excludeId : true;
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, kind);
   }
-  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sanitization — bornes conformes à firebase-blueprint.json           */
+/* ------------------------------------------------------------------ */
+
+function clampStr(value: string, max: number): string {
+  return value.trim().slice(0, max);
+}
+
+function clampOptStr(value: string | null | undefined, max: number): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return value.trim().slice(0, max) || null;
+}
+
+function sanitizeResourcePayload<T extends Partial<ResourcePayload>>(payload: T): T {
+  const out = { ...payload } as Record<string, unknown>;
+  if (typeof payload.title === "string") out.title = clampStr(payload.title, 200);
+  if (typeof payload.slug === "string") out.slug = clampStr(payload.slug, 200);
+  if (typeof payload.shortDescription === "string") out.shortDescription = clampStr(payload.shortDescription, 500);
+  if (Array.isArray(payload.description)) out.description = payload.description.slice(0, 100);
+  if (payload.categoryId !== undefined) out.categoryId = clampOptStr(payload.categoryId, 128);
+  if (payload.categorySlug !== undefined) out.categorySlug = clampOptStr(payload.categorySlug, 200);
+  if (payload.categoryName !== undefined) out.categoryName = clampOptStr(payload.categoryName, 200);
+  if (typeof payload.officialUrl === "string") out.officialUrl = clampStr(payload.officialUrl, 1000);
+  if (payload.logoUrl !== undefined) out.logoUrl = clampOptStr(payload.logoUrl, 1000);
+  if (payload.coverImageUrl !== undefined) out.coverImageUrl = clampOptStr(payload.coverImageUrl, 1000);
+  if (Array.isArray(payload.language)) out.language = payload.language.slice(0, 20);
+  if (Array.isArray(payload.tags)) out.tags = payload.tags.slice(0, 30);
+  if (Array.isArray(payload.features)) out.features = payload.features.slice(0, 50);
+  if (typeof payload.whyRecommended === "string") out.whyRecommended = clampStr(payload.whyRecommended, 2000);
+  if (typeof payload.dateAdded === "string") out.dateAdded = clampStr(payload.dateAdded, 50);
+  return out as T;
+}
+
+function sanitizeProjectPayload<T extends Partial<ProjectPayload>>(payload: T): T {
+  const out = { ...payload } as Record<string, unknown>;
+  if (typeof payload.title === "string") out.title = clampStr(payload.title, 200);
+  if (typeof payload.slug === "string") out.slug = clampStr(payload.slug, 200);
+  if (typeof payload.shortDescription === "string") out.shortDescription = clampStr(payload.shortDescription, 500);
+  if (Array.isArray(payload.description)) out.description = payload.description.slice(0, 100);
+  if (payload.categoryId !== undefined) out.categoryId = clampOptStr(payload.categoryId, 128);
+  if (payload.categorySlug !== undefined) out.categorySlug = clampOptStr(payload.categorySlug, 200);
+  if (payload.categoryName !== undefined) out.categoryName = clampOptStr(payload.categoryName, 200);
+  if (payload.coverImageUrl !== undefined) out.coverImageUrl = clampOptStr(payload.coverImageUrl, 1000);
+  if (Array.isArray(payload.gallery)) out.gallery = payload.gallery.slice(0, 30);
+  if (payload.projectUrl !== undefined) out.projectUrl = clampOptStr(payload.projectUrl, 1000);
+  if (payload.githubUrl !== undefined) out.githubUrl = clampOptStr(payload.githubUrl, 1000);
+  if (Array.isArray(payload.technologies)) out.technologies = payload.technologies.slice(0, 50);
+  if (Array.isArray(payload.tags)) out.tags = payload.tags.slice(0, 30);
+  if (typeof payload.dateCreated === "string") out.dateCreated = clampStr(payload.dateCreated, 50);
+  return out as T;
+}
+
+function sanitizeCategoryPayload<T extends Partial<CategoryPayload>>(payload: T): T {
+  const out = { ...payload } as Record<string, unknown>;
+  if (typeof payload.name === "string") out.name = clampStr(payload.name, 120);
+  if (typeof payload.slug === "string") out.slug = clampStr(payload.slug, 120);
+  if (payload.description !== undefined) out.description = clampOptStr(payload.description, 500);
+  if (payload.icon !== undefined) out.icon = clampOptStr(payload.icon, 50);
+  return out as T;
 }
 
 /* ------------------------------------------------------------------ */
@@ -687,12 +790,16 @@ export interface ResourcePayload {
 export async function createResource(payload: ResourcePayload): Promise<string> {
   const db = requireDb();
   const ref = doc(collection(db, "resources"));
-  await setDoc(ref, {
-    ...stripUndefined(payload),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  return ref.id;
+  try {
+    await setDoc(ref, {
+      ...stripUndefined(sanitizeResourcePayload(payload)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `resources/${ref.id}`);
+  }
 }
 
 export async function updateResource(
@@ -700,24 +807,39 @@ export async function updateResource(
   payload: Partial<ResourcePayload>,
 ): Promise<void> {
   const db = requireDb();
-  await setDoc(
-    doc(db, "resources", id),
-    { ...stripUndefined(payload), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  const path = `resources/${id}`;
+  try {
+    await setDoc(
+      doc(db, "resources", id),
+      { ...stripUndefined(sanitizeResourcePayload(payload)), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function setResourcePublished(id: string, published: boolean): Promise<void> {
   const db = requireDb();
-  await updateDoc(doc(db, "resources", id), {
-    published,
-    updatedAt: serverTimestamp(),
-  });
+  const path = `resources/${id}`;
+  try {
+    await updateDoc(doc(db, "resources", id), {
+      published,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteResource(id: string): Promise<void> {
   const db = requireDb();
-  await deleteDoc(doc(db, "resources", id));
+  const path = `resources/${id}`;
+  try {
+    await deleteDoc(doc(db, "resources", id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -750,12 +872,16 @@ export interface ProjectPayload {
 export async function createProject(payload: ProjectPayload): Promise<string> {
   const db = requireDb();
   const ref = doc(collection(db, "projects"));
-  await setDoc(ref, {
-    ...stripUndefined(payload),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  return ref.id;
+  try {
+    await setDoc(ref, {
+      ...stripUndefined(sanitizeProjectPayload(payload)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `projects/${ref.id}`);
+  }
 }
 
 export async function updateProject(
@@ -763,24 +889,39 @@ export async function updateProject(
   payload: Partial<ProjectPayload>,
 ): Promise<void> {
   const db = requireDb();
-  await setDoc(
-    doc(db, "projects", id),
-    { ...stripUndefined(payload), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  const path = `projects/${id}`;
+  try {
+    await setDoc(
+      doc(db, "projects", id),
+      { ...stripUndefined(sanitizeProjectPayload(payload)), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function setProjectPublished(id: string, published: boolean): Promise<void> {
   const db = requireDb();
-  await updateDoc(doc(db, "projects", id), {
-    published,
-    updatedAt: serverTimestamp(),
-  });
+  const path = `projects/${id}`;
+  try {
+    await updateDoc(doc(db, "projects", id), {
+      published,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteProject(id: string): Promise<void> {
   const db = requireDb();
-  await deleteDoc(doc(db, "projects", id));
+  const path = `projects/${id}`;
+  try {
+    await deleteDoc(doc(db, "projects", id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -800,13 +941,20 @@ export interface CategoryPayload {
 
 export async function createCategory(payload: CategoryPayload): Promise<string> {
   const db = requireDb();
-  const ref = doc(db, "categories", `cat_${payload.slug}`);
-  await setDoc(ref, {
-    ...stripUndefined(payload),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  return ref.id;
+  const clean = sanitizeCategoryPayload(payload);
+  const id = `cat_${clean.slug}`;
+  const path = `categories/${id}`;
+  try {
+    const ref = doc(db, "categories", id);
+    await setDoc(ref, {
+      ...stripUndefined(clean),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 }
 
 export async function updateCategory(
@@ -814,16 +962,26 @@ export async function updateCategory(
   payload: Partial<CategoryPayload>,
 ): Promise<void> {
   const db = requireDb();
-  await setDoc(
-    doc(db, "categories", id),
-    { ...stripUndefined(payload), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  const path = `categories/${id}`;
+  try {
+    await setDoc(
+      doc(db, "categories", id),
+      { ...stripUndefined(sanitizeCategoryPayload(payload)), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteCategory(id: string): Promise<void> {
   const db = requireDb();
-  await deleteDoc(doc(db, "categories", id));
+  const path = `categories/${id}`;
+  try {
+    await deleteDoc(doc(db, "categories", id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 /** Comptes d'usages avant suppression (ADMIN §10) — deux count(). */
@@ -847,15 +1005,25 @@ export async function setSuggestionStatus(
   status: SuggestionStatus,
 ): Promise<void> {
   const db = requireDb();
-  await updateDoc(doc(db, "suggestions", id), {
-    status,
-    updatedAt: serverTimestamp(),
-  });
+  const path = `suggestions/${id}`;
+  try {
+    await updateDoc(doc(db, "suggestions", id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteSuggestion(id: string): Promise<void> {
   const db = requireDb();
-  await deleteDoc(doc(db, "suggestions", id));
+  const path = `suggestions/${id}`;
+  try {
+    await deleteDoc(doc(db, "suggestions", id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -870,21 +1038,36 @@ export interface SiteSettings {
 
 export async function fetchSiteSettings(): Promise<SiteSettings | null> {
   const db = requireDb();
-  const snapshot = await getDoc(doc(db, "settings", "site"));
-  if (!snapshot.exists()) return null;
-  const data = snapshot.data();
-  return {
-    siteName: asString(data.siteName, "BAYONDY HUB"),
-    defaultLocale: asString(data.defaultLocale, "ht"),
-    locales: asStringArray(data.locales),
-  };
+  try {
+    const snapshot = await getDoc(doc(db, "settings", "site"));
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
+    return {
+      siteName: asString(data.siteName, "BAYONDY HUB"),
+      defaultLocale: asString(data.defaultLocale, "ht"),
+      locales: asStringArray(data.locales),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, "settings/site");
+  }
 }
 
 export async function saveSiteSettings(settings: SiteSettings): Promise<void> {
   const db = requireDb();
-  await setDoc(
-    doc(db, "settings", "site"),
-    { ...stripUndefined(settings), updatedAt: serverTimestamp() },
-    { merge: true },
-  );
+  try {
+    const sanitized: SiteSettings = {
+      siteName: clampStr(settings.siteName, 120),
+      defaultLocale: ["ht", "fr", "en"].includes(settings.defaultLocale)
+        ? settings.defaultLocale
+        : "ht",
+      locales: settings.locales.slice(0, 10),
+    };
+    await setDoc(
+      doc(db, "settings", "site"),
+      { ...stripUndefined(sanitized), updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, "settings/site");
+  }
 }

@@ -1,121 +1,316 @@
 rules_version = '2';
 
-/**
- * BAYONDY HUB — règles Firestore strictes (§16-19 du brief + ADMIN).
- *
- * LECTURE PUBLIQUE (site, navigateur, sans authentification) :
- *   ✓ resources  publiées uniquement   (published == true)
- *   ✓ projects   publiés uniquement    (published == true)
- *   ✓ categories publiées uniquement   (published == true)
- *   ✓ settings   réglages publics
- *
- * LECTURE ADMIN (BAYONDY ADMIN) : un administrateur authentique —
- * document `admins/{uid}` exigé, être connecté ne suffit pas — lit tout,
- * y compris les brouillons et les suggestions.
- *
- * DÉPUBLIER = BASCULER `published` À `false` : le document devient
- * immédiatement illisible pour le public, sans rebuild.
- *
- * ÉCRITURE (create / update / delete) : réservée aux administrateurs.
- * Un utilisateur non admin ne peut RIEN modifier, même en envoyant la
- * requête Firebase directement — les règles font foi côté serveur.
- *
- * Aucun Cloud Functions requis — tout est résolu côté application.
- */
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isAdmin() {
-      return request.auth != null
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
-    }
-
-    function published() {
-      return resource.data.published == true;
+    // Global safety net (default-deny catch-all)
+    match /{document=**} {
+      allow read, write: if false;
     }
 
     /* ---------------------------------------------------------- */
-    /* Contenu — public : publiés uniquement ; admin : tout        */
+    /* Hardened global primitives                                 */
+    /* ---------------------------------------------------------- */
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'bayondyedouard@gmail.com'
+          && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isPublished() {
+      return existing().published == true;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBoundedStringArray(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isImmutableCreatedAt() {
+      return !('createdAt' in existing()) || incoming().createdAt == existing().createdAt;
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Validation blueprints                                      */
+    /* ---------------------------------------------------------- */
+
+    function isValidResource(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'shortDescription', 'description',
+          'type', 'level', 'pricing', 'language', 'officialUrl',
+          'tags', 'features', 'whyRecommended',
+          'featured', 'recommended', 'popular', 'published'
+        ])
+        && data.keys().hasOnly([
+          'title', 'slug', 'shortDescription', 'description',
+          'categoryId', 'categorySlug', 'categoryName',
+          'type', 'level', 'pricing', 'language', 'officialUrl',
+          'logoUrl', 'coverImageUrl', 'tags', 'features', 'whyRecommended',
+          'featured', 'recommended', 'popular', 'published',
+          'dateAdded', 'locales', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 200
+        && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && data.shortDescription is string && data.shortDescription.size() <= 500
+        && data.description is list && data.description.size() <= 100
+        && isOptionalString(data, 'categoryId', 128)
+        && isOptionalString(data, 'categorySlug', 200)
+        && isOptionalString(data, 'categoryName', 200)
+        && data.type is string && data.type.size() <= 50
+        && data.type in ['Tool', 'Website', 'Course', 'Ebook', 'Template', 'Software', 'Article', 'Kit', 'Other']
+        && data.level is string && data.level.size() <= 50
+        && data.level in ['Beginner', 'Intermediate', 'Advanced', 'AllLevels']
+        && data.pricing is string && data.pricing.size() <= 50
+        && data.pricing in ['Free', 'Freemium', 'FreeWithRegistration', 'Paid']
+        && isBoundedStringArray(data.language, 20)
+        && data.officialUrl is string && data.officialUrl.size() > 0 && data.officialUrl.size() <= 1000
+        && isOptionalString(data, 'logoUrl', 1000)
+        && isOptionalString(data, 'coverImageUrl', 1000)
+        && isBoundedStringArray(data.tags, 30)
+        && isBoundedStringArray(data.features, 50)
+        && data.whyRecommended is string && data.whyRecommended.size() <= 2000
+        && data.featured is bool
+        && data.recommended is bool
+        && data.popular is bool
+        && data.published is bool
+        && isOptionalString(data, 'dateAdded', 50)
+        && (!('locales' in data) || data.locales is map);
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'shortDescription', 'description',
+          'status', 'gallery', 'technologies', 'tags',
+          'featured', 'published'
+        ])
+        && data.keys().hasOnly([
+          'title', 'slug', 'shortDescription', 'description',
+          'categoryId', 'categorySlug', 'categoryName',
+          'status', 'coverImageUrl', 'gallery', 'projectUrl', 'githubUrl',
+          'technologies', 'tags', 'featured', 'published',
+          'dateCreated', 'locales', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 200
+        && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && data.shortDescription is string && data.shortDescription.size() <= 500
+        && data.description is list && data.description.size() <= 100
+        && isOptionalString(data, 'categoryId', 128)
+        && isOptionalString(data, 'categorySlug', 200)
+        && isOptionalString(data, 'categoryName', 200)
+        && data.status is string && data.status.size() <= 50
+        && data.status in ['InProgress', 'Completed', 'Archived']
+        && isOptionalString(data, 'coverImageUrl', 1000)
+        && data.gallery is list && data.gallery.size() <= 30
+        && (data.gallery.size() == 0 || data.gallery[0] is map)
+        && isOptionalString(data, 'projectUrl', 1000)
+        && isOptionalString(data, 'githubUrl', 1000)
+        && isBoundedStringArray(data.technologies, 50)
+        && isBoundedStringArray(data.tags, 30)
+        && data.featured is bool
+        && data.published is bool
+        && isOptionalString(data, 'dateCreated', 50)
+        && (!('locales' in data) || data.locales is map);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'type', 'published'])
+        && data.keys().hasOnly([
+          'name', 'slug', 'description', 'icon', 'type',
+          'order', 'published', 'locales', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 120
+        && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && isOptionalString(data, 'description', 500)
+        && isOptionalString(data, 'icon', 50)
+        && data.type is string && data.type.size() <= 50
+        && data.type in ['Resource', 'Project', 'Both']
+        && (!('order' in data) || data.order == null || data.order is number)
+        && data.published is bool
+        && (!('locales' in data) || data.locales is map);
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['siteName', 'defaultLocale', 'locales', 'updatedAt'])
+        && data.keys().hasOnly(['siteName', 'defaultLocale', 'locales', 'updatedAt'])
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 120
+        && data.defaultLocale is string && data.defaultLocale.size() <= 10
+        && data.defaultLocale in ['ht', 'fr', 'en']
+        && isBoundedStringArray(data.locales, 10)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll([
+          'name', 'url', 'description', 'category', 'submittedBy', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'url', 'description', 'category', 'submittedBy', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.url is string && data.url.size() <= 500
+        && data.description is string && data.description.size() <= 2000
+        && data.category is string && data.category.size() <= 100
+        && data.submittedBy is string && data.submittedBy.size() <= 100
+        && data.status is string && data.status.size() <= 20
+        && data.status in ['Pending', 'Approved', 'Rejected'];
+    }
+
+    function isValidAdminLog(data) {
+      return data.keys().hasAll(['action', 'createdAt'])
+        && data.keys().hasOnly(['action', 'createdAt'])
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 200
+        && data.createdAt == request.time;
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Collections                                                */
     /* ---------------------------------------------------------- */
 
     match /resources/{resourceId} {
-      allow get, list: if published() || isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow get: if isValidId(resourceId) && (isPublished() || isAdmin());
+      allow list: if isPublished() || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && isImmutableCreatedAt()
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['published', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'shortDescription', 'description',
+            'categoryId', 'categorySlug', 'categoryName',
+            'type', 'level', 'pricing', 'language', 'officialUrl',
+            'logoUrl', 'coverImageUrl', 'tags', 'features', 'whyRecommended',
+            'featured', 'recommended', 'popular', 'published',
+            'dateAdded', 'locales', 'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(resourceId);
     }
 
     match /projects/{projectId} {
-      allow get, list: if published() || isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow get: if isValidId(projectId) && (isPublished() || isAdmin());
+      allow list: if isPublished() || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && isImmutableCreatedAt()
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['published', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'shortDescription', 'description',
+            'categoryId', 'categorySlug', 'categoryName',
+            'status', 'coverImageUrl', 'gallery', 'projectUrl', 'githubUrl',
+            'technologies', 'tags', 'featured', 'published',
+            'dateCreated', 'locales', 'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(projectId);
     }
 
     match /categories/{categoryId} {
-      allow get, list: if published() || isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow get: if isValidId(categoryId) && (isPublished() || isAdmin());
+      allow list: if isPublished() || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && isImmutableCreatedAt()
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['published', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['order', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'slug', 'description', 'icon', 'type',
+            'order', 'published', 'locales', 'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(categoryId);
     }
 
-    /* ---------------------------------------------------------- */
-    /* Rôle administrateur — consultable par soi-même uniquement,  */
-    /* jamais éditable depuis un client.                           */
-    /* ---------------------------------------------------------- */
-
     match /admins/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
       allow list: if false;
       allow create, update, delete: if false;
     }
 
-    /* ---------------------------------------------------------- */
-    /* Réglages publics du site                                    */
-    /* ---------------------------------------------------------- */
-
     match /settings/{docId} {
-      allow get, list: if true;
-      allow create, update, delete: if isAdmin();
+      allow get: if isValidId(docId) && (docId == 'site' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidSiteSettings(incoming());
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && isValidSiteSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteName', 'defaultLocale', 'locales', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
     }
-
-    /* ---------------------------------------------------------- */
-    /* Suggestions de visiteurs — création publique encadrée,      */
-    /* lecture et gestion réservées aux admins (ADMIN §11).        */
-    /* ---------------------------------------------------------- */
 
     match /suggestions/{suggestionId} {
-      allow create: if request.resource.data.status == 'Pending'
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 200
-        && request.resource.data.url is string
-        && request.resource.data.url.size() <= 500
-        && request.resource.data.description is string
-        && request.resource.data.description.size() <= 2000
-        && request.resource.data.category is string
-        && request.resource.data.category.size() <= 100
-        && request.resource.data.submittedBy is string
-        && request.resource.data.submittedBy.size() <= 100
-        && request.resource.data.createdAt == request.time;
-      allow get, list: if isAdmin();
-      allow update, delete: if isAdmin();
+      allow get: if isAdmin() && isValidId(suggestionId);
+      allow list: if isAdmin();
+      allow create: if isValidId(suggestionId)
+        && isValidSuggestion(incoming())
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && !('updatedAt' in incoming());
+      allow update: if isAdmin()
+        && isValidId(suggestionId)
+        && isValidSuggestion(incoming())
+        && isImmutableCreatedAt()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(suggestionId);
     }
-
-    /* ---------------------------------------------------------- */
-    /* Journal d'audit (ADMIN §20) — prévu, non écrit en V1.       */
-    /* Seul un admin pourrait créer une entrée, personne ne lit    */
-    /* depuis un client : analyse via Admin SDK / console.         */
-    /* ---------------------------------------------------------- */
 
     match /adminLogs/{logId} {
       allow create: if isAdmin()
-        && request.resource.data.action is string
-        && request.resource.data.createdAt == request.time;
-      allow get, list: if false;
-      allow update, delete: if false;
-    }
-
-    /* ---------------------------------------------------------- */
-    /* Tout le reste est interdit (défaillance sécurisée)          */
-    /* ---------------------------------------------------------- */
-
-    match /{document=**} {
-      allow read, write: if false;
+        && isValidId(logId)
+        && isValidAdminLog(incoming());
+      allow get, list, update, delete: if false;
     }
   }
 }

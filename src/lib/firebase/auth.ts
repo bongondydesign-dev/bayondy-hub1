@@ -3,7 +3,9 @@
 import {
   connectAuthEmulator,
   getAuth,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithPopup,
   type Auth,
   type User,
 } from "firebase/auth";
@@ -13,23 +15,18 @@ import { getFirebaseApp, getFirebaseDb, isFirebaseConfigured } from "./config";
 /**
  * Authentification Firebase — BAYONDY ADMIN.
  *
- * STRATÉGIE ADMIN (§2, §3, §19) : être connecté ne suffit jamais. Un
- * utilisateur est administrateur si et seulement si un document existe
- * à `admins/{uid}` :
+ * Prend en charge Google Sign-In (`signInWithPopup`) configuré par
+ * AI Studio ainsi que la connexion e-mail/mot de passe si activée
+ * dans la console Firebase.
  *
- *   match /admins/{uid} {
- *     allow get: if request.auth != null && request.auth.uid == uid;
- *     allow write: if false; // console Firebase ou Admin SDK uniquement
- *   }
- *
- * La création de compte est IMPOSSIBLE depuis l'application : les
- * comptes sont gérés dans la console Firebase (Authentication →
- * Utilisateurs → Ajouter un utilisateur), puis promus admin via le
- * seed (FIREBASE_ADMIN_UID) ou la console (collection admins).
- *
- * La protection réelle des écritures est faite par firestore.rules ;
- * le garde côté interface (/admin) n'est que la première barrière.
+ * STRATÉGIE ADMIN : un utilisateur est administrateur s'il correspond
+ * à l'e-mail administrateur vérifié ou possède un document `admins/{uid}`.
+ * La protection réelle reste dans `firestore.rules`.
  */
+
+const BOOTSTRAPPED_ADMIN_EMAIL = "bayondyedouard@gmail.com";
+
+let authEmulatorConnected = false;
 
 export function getFirebaseAuth(): Auth | null {
   const app = getFirebaseApp();
@@ -39,7 +36,8 @@ export function getFirebaseAuth(): Auth | null {
 
   /* Développement local sur les émulateurs (aucun effet en production). */
   const authEmulatorHost = process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST;
-  if (authEmulatorHost) {
+  if (authEmulatorHost && !authEmulatorConnected) {
+    authEmulatorConnected = true;
     const [host, port] = authEmulatorHost.split(":");
     connectAuthEmulator(
       auth,
@@ -58,6 +56,8 @@ const AUTH_ERRORS: Record<string, string> = {
   "auth/user-not-found": "Identifiants incorrects.",
   "auth/wrong-password": "Identifiants incorrects.",
   "auth/invalid-credential": "Identifiants incorrects.",
+  "auth/popup-closed-by-user": "Fenêtre de connexion fermée avant la fin.",
+  "auth/popup-blocked": "La fenêtre Google a été bloquée par le navigateur.",
   "auth/too-many-requests": "Trop de tentatives — réessayez dans quelques minutes.",
   "auth/network-request-failed": "Réseau indisponible — vérifiez la connexion.",
 };
@@ -70,7 +70,23 @@ export function authErrorMessage(error: unknown): string {
   return AUTH_ERRORS[code] ?? "Connexion impossible — réessayez.";
 }
 
-/** Connexion e-mail / mot de passe (aucune inscription publique). */
+/** Connexion Google (`signInWithPopup`). */
+export async function signInAdminWithGoogle(): Promise<{
+  user: User | null;
+  error?: string;
+}> {
+  const auth = getFirebaseAuth();
+  if (!auth) return { user: null, error: "Firebase n'est pas configuré." };
+  try {
+    const provider = new GoogleAuthProvider();
+    const credential = await signInWithPopup(auth, provider);
+    return { user: credential.user };
+  } catch (error) {
+    return { user: null, error: authErrorMessage(error) };
+  }
+}
+
+/** Connexion e-mail / mot de passe (optionnelle si activée dans Firebase Console). */
 export async function signInAdmin(
   email: string,
   password: string,
@@ -113,13 +129,17 @@ export function observeUser(callback: (user: User | null) => void): () => void {
 }
 
 /**
- * L'utilisateur courant figure-t-il dans `admins/{uid}` ?
- * Une seule lecture document, strictement personnelle (règles ci-dessus).
+ * L'utilisateur courant est-il administrateur ?
+ * Vérifie l'e-mail admin vérifié ou l'existence de `admins/{uid}`.
  */
 export async function isCurrentUserAdmin(): Promise<boolean> {
   const user = getCurrentUser();
+  if (!user) return false;
+  if (user.email === BOOTSTRAPPED_ADMIN_EMAIL && user.emailVerified) {
+    return true;
+  }
   const db = getFirebaseDb();
-  if (!user || !db) return false;
+  if (!db) return false;
   try {
     const snapshot = await getDoc(doc(db, "admins", user.uid));
     return snapshot.exists();
