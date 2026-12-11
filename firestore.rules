@@ -1,0 +1,121 @@
+rules_version = '2';
+
+/**
+ * BAYONDY HUB — règles Firestore strictes (§16-19 du brief + ADMIN).
+ *
+ * LECTURE PUBLIQUE (site, navigateur, sans authentification) :
+ *   ✓ resources  publiées uniquement   (published == true)
+ *   ✓ projects   publiés uniquement    (published == true)
+ *   ✓ categories publiées uniquement   (published == true)
+ *   ✓ settings   réglages publics
+ *
+ * LECTURE ADMIN (BAYONDY ADMIN) : un administrateur authentique —
+ * document `admins/{uid}` exigé, être connecté ne suffit pas — lit tout,
+ * y compris les brouillons et les suggestions.
+ *
+ * DÉPUBLIER = BASCULER `published` À `false` : le document devient
+ * immédiatement illisible pour le public, sans rebuild.
+ *
+ * ÉCRITURE (create / update / delete) : réservée aux administrateurs.
+ * Un utilisateur non admin ne peut RIEN modifier, même en envoyant la
+ * requête Firebase directement — les règles font foi côté serveur.
+ *
+ * Aucun Cloud Functions requis — tout est résolu côté application.
+ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function published() {
+      return resource.data.published == true;
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Contenu — public : publiés uniquement ; admin : tout        */
+    /* ---------------------------------------------------------- */
+
+    match /resources/{resourceId} {
+      allow get, list: if published() || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /projects/{projectId} {
+      allow get, list: if published() || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow get, list: if published() || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Rôle administrateur — consultable par soi-même uniquement,  */
+    /* jamais éditable depuis un client.                           */
+    /* ---------------------------------------------------------- */
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Réglages publics du site                                    */
+    /* ---------------------------------------------------------- */
+
+    match /settings/{docId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Suggestions de visiteurs — création publique encadrée,      */
+    /* lecture et gestion réservées aux admins (ADMIN §11).        */
+    /* ---------------------------------------------------------- */
+
+    match /suggestions/{suggestionId} {
+      allow create: if request.resource.data.status == 'Pending'
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 200
+        && request.resource.data.url is string
+        && request.resource.data.url.size() <= 500
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 2000
+        && request.resource.data.category is string
+        && request.resource.data.category.size() <= 100
+        && request.resource.data.submittedBy is string
+        && request.resource.data.submittedBy.size() <= 100
+        && request.resource.data.createdAt == request.time;
+      allow get, list: if isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Journal d'audit (ADMIN §20) — prévu, non écrit en V1.       */
+    /* Seul un admin pourrait créer une entrée, personne ne lit    */
+    /* depuis un client : analyse via Admin SDK / console.         */
+    /* ---------------------------------------------------------- */
+
+    match /adminLogs/{logId} {
+      allow create: if isAdmin()
+        && request.resource.data.action is string
+        && request.resource.data.createdAt == request.time;
+      allow get, list: if false;
+      allow update, delete: if false;
+    }
+
+    /* ---------------------------------------------------------- */
+    /* Tout le reste est interdit (défaillance sécurisée)          */
+    /* ---------------------------------------------------------- */
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

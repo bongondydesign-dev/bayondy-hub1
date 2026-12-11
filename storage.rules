@@ -1,0 +1,53 @@
+rules_version = '2';
+
+/**
+ * BAYONDY HUB — règles Firebase Storage (§14 du brief).
+ *
+ * LECTURE : les images servies au site sont publiques (URLs de
+ * téléchargement directes) — c'est le modèle attendu pour logoUrl /
+ * coverImageUrl.
+ *
+ * ÉCRITURE : administrateur authentique uniquement (admins/{uid} dans
+ * Firestore), avec validation stricte :
+ *   — types : image/jpeg, image/png, image/webp ;
+ *   — taille : < 2 Mo ;
+ *   — dossiers dédiés : resources/ projects/ categories/.
+ *
+ * PLAN SPARK : les règles ne coûtent rien même si Storage n'est pas
+ * utilisé. Sur les projets créés après octobre 2024, le bucket par
+ * défaut n'est provisionné qu'avec Blaze — dans ce cas laissez Storage
+ * de côté et utilisez des URLs d'images externes (voir GUIDE §9).
+ */
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAllowedImage() {
+      return request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    match /resources/{fileName} {
+      allow read: if true;
+      allow write, delete: if isAdmin() && isAllowedImage();
+    }
+
+    match /projects/{fileName} {
+      allow read: if true;
+      allow write, delete: if isAdmin() && isAllowedImage();
+    }
+
+    match /categories/{fileName} {
+      allow read: if true;
+      allow write, delete: if isAdmin() && isAllowedImage();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
